@@ -1,0 +1,14 @@
+on	description="Adjust the emission strength for all CityGen emission materials"	description="调整全部城市生成自发光材质的自发光强度"	CW
+on	description="Adjust the room seed of all materials"	description="调整全部材质的房间种子"	CW
+on	description="Adjust the roller shutter closure of all materials"	description="调整全部材质的滚轮快门闭合"	CW
+on	description="Adjust the curtain closure of all materials"	description="调整全部材质的窗帘关闭"	CW
+on	description="Adjust the curtain or shutter seed of all materials"	description="调整全部材质的窗帘或快门种子"	CW
+on	description="Randomise the hue of all materials"	description="随机化全部材质的色相"	CW
+on	description="Adjust the hue change of all materials"	description="调整全部材质的色相变化"	CW
+on	description="Adjust the emission strength of all materials"	description="调整全部材质的自发光强度"	CW
+on	description="Adjust the light probability of all materials"	description="调整全部材质的灯光概率"	CW
+on	description="Adjust the seed of all materials"	description="调整全部材质的种子"	CW
+on	bl_description="Import City Generator Node Group"	bl_description="导入城市生成器节点组"	CW
+on	bl_description="Apply City Generator Node Group to Active Object"	bl_description="应用城市生成器节点组应用于活动对象"	CW
+on	bl_description="Duplicate the object with the same Geometry Nodes modifier and rename it to 'CityGen Buildings'"	bl_description="重复具有相同几何节点修改器的对象，并将其重命名为“CityGen Buildings”'"	CW
+on	"description": "An add-on to generate a City",	"description": "用于生成城市的附加组件",	C

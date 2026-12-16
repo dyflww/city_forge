@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CityForge 地图选区</title>
+<link rel="stylesheet" href="/leaflet/leaflet.css">
+<style>
+  :root{--bg:#141414;--panel:#1c1c1e;--line:#333;--text:#e6e6e6;--dim:#9a9a9a;--accent:#4a7dff;--ok:#37b06b;--warn:#d9822b;--err:#d94848}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:13px/1.5 "Microsoft YaHei",system-ui,sans-serif}
+  #app{display:flex;height:100%}
+  #side{width:330px;min-width:330px;display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line);overflow-y:auto}
+  #side header{padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+  #side h1{margin:0;font-size:15px;font-weight:600}
+  #side header .sub{color:var(--dim);font-size:12px;margin-top:2px}
+  .section{padding:12px 16px;border-bottom:1px solid var(--line)}
+  .section label{display:block;color:var(--dim);font-size:12px;margin-bottom:6px}
+  select,input[type=text],input[type=number]{width:100%;background:#111;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:7px 9px;font-size:13px;outline:none}
+  select:focus,input:focus{border-color:var(--accent)}
+  .modes{display:flex;gap:8px}
+  .modes button{flex:1;padding:8px 0;border-radius:6px;border:1px solid var(--line);background:#111;color:var(--text);cursor:pointer;font-size:13px}
+  .modes button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .coord{display:flex;gap:8px;margin-bottom:8px}
+  .coord .field{flex:1}
+  .row-btn{display:flex;gap:8px}
+  .row-btn .grow{flex:1}
+  button.primary{background:var(--accent);border:none;color:#fff;font-size:14px;font-weight:600;padding:11px 0;width:100%;border-radius:8px;cursor:pointer}
+  button.primary:disabled{opacity:.5;cursor:default}
+  button.ghost{background:#111;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:7px 10px;cursor:pointer;font-size:12px}
+  .readout{font-size:12px;color:var(--dim)}
+  .readout b{color:var(--text);font-weight:600}
+  label.check{display:flex;align-items:center;gap:8px;color:var(--text);font-size:13px;margin-bottom:0;cursor:pointer}
+  label.check input{width:auto;accent-color:var(--accent)}
+  #status{min-height:18px;font-size:12px;margin-top:8px;color:var(--dim);word-break:break-all}
+  #status.ok{color:var(--ok)} #status.err{color:var(--err)} #status.warn{color:var(--warn)}
+  #radiusWrap{display:none}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  #map{flex:1;background:#111}
+  .leaflet-container{background:#111}
+  .hint{color:var(--dim);font-size:11px;margin-top:6px}
+  #legend{position:absolute;right:12px;top:12px;z-index:800;background:rgba(20,20,20,.85);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font-size:12px;color:var(--dim);pointer-events:none}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="side">
+    <header>
+      <h1>🗺 地图选区</h1>
+      <div class="sub">框选区域后一键发送到 Blender，自动填入 SRTM 中心与跨度</div>
+    </header>
+
+    <div class="section">
+      <label>地图源</label>
+      <select id="provider"></select>
+      <div id="customWrap" style="display:none;margin-top:8px">
+        <input type="text" id="customUrl" placeholder="https://.../{z}/{x}/{y}.png（支持 {$z} 写法）">
+        <div class="hint">瓦片模板，{s} 为子域，{$x}/{$y}/{$z} 会自动转换。</div>
+      </div>
+      <div id="providerHint" class="hint"></div>
+    </div>
+
+    <div class="section">
+      <label>选择方式</label>
+      <div class="modes">
+        <button id="modeRect" class="on">矩形</button>
+        <button id="modeRadius">半径</button>
+        <button id="modePolygon">轮廓</button>
+      </div>
+      <div class="hint" id="modeHint">在地图上按住左键拖出矩形范围。</div>
+      <div style="margin-top:10px" id="radiusWrap">
+        <label>半径 <b id="radiusLabel">1.0</b> km</label>
+        <input type="range" id="radius" min="0.05" max="20" step="0.05" value="1">
+        <div class="hint">在地图上点击确定圆心。</div>
+      </div>
+      <div style="margin-top:10px" id="polyWrap">
+        <div class="row-btn">
+          <button class="ghost grow" id="finishPoly">完成轮廓</button>
+          <button class="ghost grow" id="undoPoly">撤销顶点</button>
+        </div>
+        <div class="hint">单击添加顶点，点回起点或双击闭合轮廓。</div>
+      </div>
+    </div>
+
+    <div class="section">
+      <label>中心坐标（WGS84，可直接定位）</label>
+      <div class="coord">
+        <div class="field"><input type="number" id="lat" step="0.000001" placeholder="纬度"></div>
+        <div class="field"><input type="number" id="lon" step="0.000001" placeholder="经度"></div>
+      </div>
+      <div class="row-btn">
+        <button class="ghost grow" id="goto">定位</button>
+        <button class="ghost grow" id="clear">清除选区</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <label>所选范围</label>
+      <div class="readout">
+        宽 × 高：<b id="size">-</b><br>
+        面积：<b id="area">-</b><br>
+        中心：<b id="center">-</b>
+      </div>
+    </div>
+
+    <div class="section">
+      <label class="check"><input type="checkbox" id="importImagery" checked> 同时导入区域卫星影像</label>
+      <div class="hint">发送选区后自动下载同一区域卫星图，并填入“参考图布局”的参考图。</div>
+    </div>
+
+    <div class="section" style="margin-top:auto;border-bottom:none">
+      <button class="primary" id="send">发送到 Blender</button>
+      <div id="status"></div>
+    </div>
+  </div>
+  <div id="map"></div>
+  <div id="legend">左键拖动平移 · 滚轮缩放</div>
+</div>
+
+<script src="/leaflet/leaflet.js"></script>
+<script>
+(function(){
+"use strict";
+var $=function(id){return document.getElementById(id)};
+var statusEl=$("status");
+function setStatus(text,cls){statusEl.textContent=text||"";statusEl.className=cls||""}
+
+/* ---------- GCJ-02 <-> WGS84 ---------- */
+var PI=Math.PI,A=6378245.0,EE=0.00669342162296594323;
+function outOfChina(lat,lng){return lng<72.004||lng>137.8347||lat<0.8293||lat>55.8271}
+function tLat(x,y){var r=-100+2*x+3*y+0.2*y*y+0.1*x*y+0.2*Math.sqrt(Math.abs(x));
+  r+=(20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3;
+  r+=(20*Math.sin(y*PI)+40*Math.sin(y/3*PI))*2/3;
+  r+=(160*Math.sin(y/12*PI)+320*Math.sin(y*PI/30))*2/3;return r}
+function tLon(x,y){var r=300+x+2*y+0.1*x*x+0.1*x*y+0.1*Math.sqrt(Math.abs(x));
+  r+=(20*Math.sin(6*x*PI)+20*Math.sin(2*x*PI))*2/3;
+  r+=(20*Math.sin(x*PI)+40*Math.sin(x/3*PI))*2/3;
+  r+=(150*Math.sin(x/12*PI)+300*Math.sin(x/30*PI))*2/3;return r}
+function wgs2gcj(lat,lng){
+  if(outOfChina(lat,lng))return[lat,lng];
+  var dLat=tLat(lng-105,lat-35),dLon=tLon(lng-105,lat-35);
+  var radLat=lat/180*PI,magic=Math.sin(radLat);magic=1-EE*magic*magic;
+  var sqrtMagic=Math.sqrt(magic);
+  dLat=(dLat*180)/((A*(1-EE))/(magic*sqrtMagic)*PI);
+  dLon=(dLon*180)/(A/sqrtMagic*Math.cos(radLat)*PI);
+  return[lat+dLat,lng+dLon];
+}
+function gcj2wgs(lat,lng){
+  if(outOfChina(lat,lng))return[lat,lng];
+  var g=wgs2gcj(lat,lng),dLat=g[0]-lat,dLon=g[1]-lng;
+  return[lat-dLat,lng-dLon];
+}
+
+/* ---------- state / providers ---------- */
+var state={tdtKey:false,ovitalUrl:"",customUrl:"",lat:39.9042,lon:116.4074,importImagery:true};
+var map,currentBase=null,currentAnno=null,selection=null,selectionLayer=null;
+var mode="rect",radiusKm=1.0,providerKey="amap_vec";
+var rectDrag=null;
+var polyPoints=[],polyLine=null,polyHint=null;
+
+function normTemplate(url){
+  return (url||"").replace(/\{\$z\}/gi,"{z}").replace(/\{\$x\}/gi,"{x}").replace(/\{\$y\}/gi,"{y}").replace(/\{\$s\}/gi,"{s}");
+}
+function tdtLayerUrl(layer){
+  return "/tdt/"+layer+"/{z}/{x}/{y}.png";
+}
+var PROVIDERS={
+  amap_vec:{label:"高德 · 矢量",gcj:true,native:18,build:function(){return mk("https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}","1234",18)}},
+  amap_img:{label:"高德 · 卫星",gcj:true,native:18,build:function(){return mk("https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}","1234",18)}},
+  tdt_vec:{label:"天地图 · 矢量",gcj:false,native:18,needKey:true,build:function(){
+      var b=tl(tdtLayerUrl("vec"),"",18),a=tl(tdtLayerUrl("cva"),"",18);return[b,a]}},
+  tdt_img:{label:"天地图 · 卫星",gcj:false,native:18,needKey:true,build:function(){
+      var b=tl(tdtLayerUrl("img"),"",18),a=tl(tdtLayerUrl("cia"),"",18);return[b,a]}},
+  google_img:{label:"谷歌 · 卫星",gcj:false,native:20,build:function(){return mk("https://mt{s}.google.com/vt/lyrs=s&x={x}&y={y}&z={z}","0123",20)}},
+  osm:{label:"OpenStreetMap",gcj:false,native:19,build:function(){return mk("https://tile.openstreetmap.org/{z}/{x}/{y}.png","",19)}},
+  ovital:{label:"奥维 · 高德卫星（本机服务）",gcj:true,native:18,build:function(){
+      return mk(normTemplate(state.ovitalUrl||"http://127.0.0.1:9999/getomap_202_{z}_{x}_{y}_0_0.png"),"",18)}},
+  custom:{label:"自定义 XYZ 瓦片",gcj:false,native:19,custom:true,build:function(){
+      return mk(normTemplate(state.customUrl||$("customUrl").value||""),"",19)}}
+};
+function mk(url,subs,native){
+  return L.tileLayer(url,{subdomains:subs,maxZoom:20,maxNativeZoom:native||19,detectRetina:false,errorTileUrl:""});
+}
+function tl(url,subs,native){return L.tileLayer(url,{subdomains:subs,maxZoom:20,maxNativeZoom:native||18,errorTileUrl:""})}
+
+function provider(){return PROVIDERS[providerKey]}
+function isGcj(){return !!provider().gcj}
+function initProviderSelect(){
+  var sel=$("provider");
+  Object.keys(PROVIDERS).forEach(function(key){
+    var option=document.createElement("option");
+    option.value=key;
+    option.textContent=PROVIDERS[key].label;
+    sel.appendChild(option);
+  });
+  providerKey=state.tdtKey?"tdt_vec":"amap_vec";
+}
+function providerHint(){
+  var hint="";
+  if(provider().needKey&&!state.tdtKey)hint="天地图已选中，但尚未配置 tk，瓦片无法显示。请在 Blender 偏好设置 → CityForge 填写天地图 tk，再关闭并重新打开地图页面。";
+  else if(providerKey==="ovital")hint="需在奥维 PC 端开启“发布WEB瓦片服务”（默认 127.0.0.1:9999）。";
+  else if(providerKey==="google_img"||providerKey==="osm")hint="该源在本机网络可能需要代理才能加载。";
+  else if(providerKey==="custom")hint="填写任何 XYZ 瓦片模板；{$x}/{$y}/{$z} 写法也可。";
+  $("providerHint").textContent=hint;
+}
+
+function setProvider(key){
+  var p=PROVIDERS[key]||PROVIDERS.amap_vec;
+  setStatus("","");
+  if(p.needKey&&!state.tdtKey){
+    setStatus("天地图已选中，但缺少 tk，当前底图不会加载。请在 Blender 偏好设置 → CityForge 配置天地图 tk。","warn");
+  }
+  providerKey=key;
+  $("provider").value=key;
+  $("customWrap").style.display=PROVIDERS[key].custom?"block":"none";
+  if(PROVIDERS[key].custom && !normTemplate(state.customUrl||$("customUrl").value||"")){
+    setStatus("请先填写自定义瓦片模板。","warn");
+  }
+  providerHint();
+  var layers=PROVIDERS[key].build();
+  if(currentBase)map.removeLayer(currentBase);
+  if(currentAnno)map.removeLayer(currentAnno);
+  currentAnno=null;
+  if(Array.isArray(layers)){
+    currentBase=layers[0];currentAnno=layers[1];
+    currentBase.addTo(map);
+    if(currentAnno)currentAnno.addTo(map);
+  }else{
+    currentBase=layers;currentBase.addTo(map);
+  }
+  if(PROVIDERS[key].needKey){
+    var failed=false;
+    [currentBase,currentAnno].forEach(function(layer){
+      if(!layer)return;
+      layer.on("tileerror",function(){
+        if(failed)return;
+        failed=true;
+        setStatus("天地图瓦片加载失败，请检查 tk 是否有效、服务权限及当前网络。","err");
+      });
+      layer.once("load",function(){
+        failed=false;
+        setStatus("天地图底图已加载。","ok");
+      });
+    });
+  }
+  refreshSelectionLayer();
+}
+
+/* ---------- selection geometry ---------- */
+function selectionBBox(){
+  if(selection&&selection.kind==="rect")return selection.bbox;
+  if(selection&&selection.kind==="circle"){
+    var dLat=selection.radiusKm/110.54;
+    var dLon=selection.radiusKm/(111.32*Math.max(0.05,Math.cos(selection.lat*PI/180)));
+    return{minLat:selection.lat-dLat,maxLat:selection.lat+dLat,minLon:selection.lon-dLon,maxLon:selection.lon+dLon};
+  }
+  if(selection&&selection.kind==="polygon"&&selection.points.length>=3){
+    var b={minLat:90,maxLat:-90,minLon:180,maxLon:-180};
+    selection.points.forEach(function(p){
+      b.minLat=Math.min(b.minLat,p.lat);b.maxLat=Math.max(b.maxLat,p.lat);
+      b.minLon=Math.min(b.minLon,p.lng);b.maxLon=Math.max(b.maxLon,p.lng);
+    });
+    return b;
+  }
+  var b=map.getBounds();
+  return{minLat:b.getSouth(),maxLat:b.getNorth(),minLon:b.getWest(),maxLon:b.getEast()};
+}
+function refreshSelectionLayer(){
+  if(selectionLayer){map.removeLayer(selectionLayer);selectionLayer=null}
+  if(!selection)return;
+  if(selection.kind==="rect"){
+    var b=selection.bbox;
+    selectionLayer=L.rectangle([[b.minLat,b.minLon],[b.maxLat,b.maxLon]],
+      {color:"#4a7dff",weight:2,fillColor:"#4a7dff",fillOpacity:.12}).addTo(map);
+  }else if(selection.kind==="polygon"){
+    selectionLayer=L.polygon(selection.points.map(function(p){return[p.lat,p.lng]}),
+      {color:"#4a7dff",weight:2,fillColor:"#4a7dff",fillOpacity:.12}).addTo(map);
+  }else{
+    selectionLayer=L.circle([selection.lat,selection.lon],{radius:selection.radiusKm*1000,
+      color:"#4a7dff",weight:2,fillColor:"#4a7dff",fillOpacity:.12}).addTo(map);
+  }
+}
+function polygonAreaM2(points,lat,lon){
+  var kx=111320*Math.max(0.05,Math.cos(lat*PI/180)),ky=110540;
+  var pts=points.map(function(p){return[(p.lng-lon)*kx,(p.lat-lat)*ky]});
+  var sum=0;
+  for(var i=0;i<pts.length;i++){
+    var a=pts[i],b=pts[(i+1)%pts.length];
+    sum+=a[0]*b[1]-b[0]*a[1];
+  }
+  return Math.abs(sum)/2;
+}
+function updateReadout(){
+  var b=selectionBBox();
+  var lat=(b.minLat+b.maxLat)/2,lon=(b.minLon+b.maxLon)/2;
+  var w=(b.maxLon-b.minLon)*111320*Math.max(0.05,Math.cos(lat*PI/180));
+  var h=(b.maxLat-b.minLat)*110540;
+  $("size").textContent=Math.round(w)+" m × "+Math.round(h)+" m";
+  var areaM2=(selection&&selection.kind==="polygon"&&selection.points.length>=3)
+    ?polygonAreaM2(selection.points,lat,lon):null;
+  $("area").textContent=(areaM2!=null?areaM2/1e6:w*h/1e6).toFixed(3)+" km²";
+  $("center").textContent=lat.toFixed(5)+", "+lon.toFixed(5);
+}
+function updateCenterInputs(){
+  var b=selectionBBox();
+  var lat=(b.minLat+b.maxLat)/2,lon=(b.minLon+b.maxLon)/2;
+  if(selection){$("lat").value=lat.toFixed(6);$("lon").value=lon.toFixed(6)}
+}
+
+function setRectFromDrag(startLL,endLL){
+  var south=Math.min(startLL.lat,endLL.lat),north=Math.max(startLL.lat,endLL.lat);
+  var west=Math.min(startLL.lng,endLL.lng),east=Math.max(startLL.lng,endLL.lng);
+  if(Math.abs(north-south)<1e-5||Math.abs(east-west)<1e-5)return;
+  selection={kind:"rect",gcj:isGcj(),bbox:{minLat:south,maxLat:north,minLon:west,maxLon:east}};
+  refreshSelectionLayer();updateReadout();updateCenterInputs();
+}
+
+/* ---------- map init ---------- */
+function initMap(){
+  map=L.map("map",{zoomControl:true,attributionControl:false}).setView([state.lat,state.lon],14);
+  if(location.search.indexOf("debug=1")>=0)window.__cfMap=map;
+  setTimeout(function(){map.invalidateSize()},100);
+  initProviderSelect();
+  setProvider(providerKey);
+  $("provider").value=providerKey;
+
+  map.on("mousedown",function(e){
+    if(mode!=="rect")return;
+    var start=e.latlng;
+    map.dragging.disable();
+    var temp=L.rectangle([start,start],{color:"#4a7dff",weight:2,fillOpacity:.08}).addTo(map);
+    function onMove(ev){temp.setBounds(L.latLngBounds(start,ev.latlng))}
+    function onUp(ev){
+      map.off("mousemove",onMove);map.off("mouseup",onUp);
+      map.removeLayer(temp);map.dragging.enable();
+      setRectFromDrag(start,ev.latlng);
+      if(selection)setStatus("已选择矩形范围，点击“发送到 Blender”。","");
+    }
+    map.on("mousemove",onMove);map.on("mouseup",onUp);
+  });
+
+  map.on("click",function(e){
+    if(mode==="radius"){
+      selection={kind:"circle",lat:e.latlng.lat,lon:e.latlng.lng,radiusKm:radiusKm,gcj:isGcj()};
+      refreshSelectionLayer();updateReadout();updateCenterInputs();
+      setStatus("已选择圆形范围，点击“发送到 Blender”。","");
+      return;
+    }
+    if(mode!=="polygon"||!map)return;
+    if(polyPoints.length>=3){
+      var first=map.latLngToContainerPoint(polyPoints[0]);
+      var here=map.latLngToContainerPoint(e.latlng);
+      if(first.distanceTo(here)<12){finishPolygon();return}
+    }
+    polyPoints.push(e.latlng);
+    drawPolyPreview();
+    setStatus("轮廓顶点 "+polyPoints.length+" 个，点回起点、双击或“完成轮廓”闭合。","");
+  });
+  map.on("mousemove",function(e){
+    if(mode==="polygon"&&polyPoints.length)drawPolyPreview(e.latlng);
+  });
+  map.on("dblclick",function(){
+    if(mode==="polygon"&&polyPoints.length>=3)finishPolygon(true);
+  });
+  map.on("moveend",function(){if(!selection){updateReadout()}});
+}
+
+function clearPolyTemp(){
+  if(polyLine){map.removeLayer(polyLine);polyLine=null}
+  if(polyHint){map.removeLayer(polyHint);polyHint=null}
+}
+function drawPolyPreview(cursor){
+  clearPolyTemp();
+  var pts=polyPoints.slice();
+  if(cursor)pts=pts.concat([cursor]);
+  if(pts.length)polyLine=L.polyline(pts,{color:"#4a7dff",weight:2,dashArray:"5,5"}).addTo(map);
+  polyHint=L.layerGroup(polyPoints.map(function(p){
+    return L.circleMarker(p,{radius:3,color:"#4a7dff",fillColor:"#ffffff",fillOpacity:1,weight:2});
+  })).addTo(map);
+}
+function finishPolygon(fromDblClick){
+  if(fromDblClick&&polyPoints.length>3){
+    var tail=polyPoints[polyPoints.length-1],prev=polyPoints[polyPoints.length-2];
+    if(map.latLngToContainerPoint(tail).distanceTo(map.latLngToContainerPoint(prev))<6)polyPoints.pop();
+  }
+  if(polyPoints.length<3){setStatus("轮廓至少需要 3 个顶点。","warn");return}
+  selection={kind:"polygon",gcj:isGcj(),points:polyPoints.map(function(p){return{lat:p.lat,lng:p.lng}})};
+  polyPoints=[];clearPolyTemp();
+  refreshSelectionLayer();updateReadout();updateCenterInputs();
+  setStatus("已选择轮廓范围（"+selection.points.length+" 个顶点），点击“发送到 Blender”。","");
+}
+
+/* ---------- panel events ---------- */
+function setMode(m){
+  mode=m;
+  $("modeRect").className=m==="rect"?"on":"";
+  $("modeRadius").className=m==="radius"?"on":"";
+  $("modePolygon").className=m==="polygon"?"on":"";
+  $("radiusWrap").style.display=m==="radius"?"block":"none";
+  $("polyWrap").style.display=m==="polygon"?"block":"none";
+  $("modeHint").textContent=m==="rect"?"在地图上按住左键拖出矩形范围。":
+    (m==="radius"?"在地图上点击确定圆心，滑动半径。":"单击添加顶点，点回起点或双击闭合；可撤销顶点。");
+  if(map){
+    if(m==="polygon")map.doubleClickZoom.disable();else map.doubleClickZoom.enable();
+    map.getContainer().style.cursor=m==="rect"?"crosshair":(m==="polygon"?"crosshair":"");
+  }
+  if(m!=="polygon"){polyPoints=[];clearPolyTemp()}
+}
+$("modeRect").onclick=function(){setMode("rect")};
+$("modeRadius").onclick=function(){setMode("radius")};
+$("modePolygon").onclick=function(){setMode("polygon")};
+$("finishPoly").onclick=function(){finishPolygon()};
+$("undoPoly").onclick=function(){
+  if(polyPoints.length){polyPoints.pop();drawPolyPreview();setStatus("轮廓顶点 "+polyPoints.length+" 个。","")}
+};
+$("radius").oninput=function(){
+  radiusKm=parseFloat(this.value)||1;
+  $("radiusLabel").textContent=radiusKm.toFixed(2);
+  if(selection&&selection.kind==="circle"){
+    selection.radiusKm=radiusKm;refreshSelectionLayer();updateReadout();
+  }
+};
+$("goto").onclick=function(){
+  var lat=parseFloat($("lat").value),lon=parseFloat($("lon").value);
+  if(isNaN(lat)||isNaN(lon)||Math.abs(lat)>89||Math.abs(lon)>180){
+    setStatus("请输入有效经纬度（WGS84）。","err");return;
+  }
+  var dlat=lat,dlon=lon;
+  if(isGcj()){var g=wgs2gcj(lat,lon);dlat=g[0];dlon=g[1]}
+  map.setView([dlat,dlon],map.getZoom(),{animate:true});
+  if(selection&&selection.kind==="circle"){
+    selection.lat=dlat;selection.lon=dlon;refreshSelectionLayer();
+  }
+};
+$("clear").onclick=function(){
+  selection=null;polyPoints=[];clearPolyTemp();
+  refreshSelectionLayer();updateReadout();setStatus("","");
+};
+$("provider").onchange=function(){setProvider(this.value)};
+$("customUrl").onchange=function(){state.customUrl=this.value;if(providerKey==="custom")setProvider("custom")};
+$("send").onclick=function(){
+  var b=selectionBBox();
+  var lat=(b.minLat+b.maxLat)/2,lon=(b.minLon+b.maxLon)/2;
+  if(lat<-56||lat>60){
+    setStatus("SRTM 仅覆盖北纬60°至南纬56°，请缩小或移动选区。","err");return;
+  }
+  var payload;
+  var selGcj=selection?!!selection.gcj:isGcj();
+  if(selection&&selection.kind==="circle"){
+    var c=selection;
+    if(selGcj){var w=gcj2wgs(c.lat,c.lon);payload={mode:"radius",centerLat:w[0],centerLon:w[1],radiusKm:c.radiusKm||radiusKm}}
+    else payload={mode:"radius",centerLat:c.lat,centerLon:c.lon,radiusKm:c.radiusKm||radiusKm};
+  }else if(selection&&selection.kind==="polygon"&&selection.points.length>=3){
+    var pts=selection.points.map(function(p){
+      if(selGcj){var w=gcj2wgs(p.lat,p.lng);return[w[0],w[1]]}
+      return[p.lat,p.lng];
+    });
+    payload={mode:"polygon",points:pts};
+  }else{
+    var sw=[b.minLat,b.minLon],ne=[b.maxLat,b.maxLon];
+    if(selGcj){var a=gcj2wgs(sw[0],sw[1]),d=gcj2wgs(ne[0],ne[1]);sw=a;ne=d}
+    payload={mode:"rect",minLat:sw[0],minLon:sw[1],maxLat:ne[0],maxLon:ne[1]};
+  }
+  payload.provider=providerKey;
+  payload.imagery=!!$("importImagery").checked;
+  payload.imageryProvider=providerKey;
+  $("send").disabled=true;setStatus("正在发送到 Blender…","");
+  fetch("/apply",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
+    .then(function(r){return r.json().then(function(j){return{r:r,j:j}})})
+    .then(function(res){
+      if(res.r.ok&&res.j.ok){setStatus("已发送到 Blender：中心 "+lat.toFixed(5)+", "+lon.toFixed(5)+"。"+($("importImagery").checked?"区域影像下载中，稍后自动填入参考图。":"")+"回到 Blender 点“生成地形”即可。","ok")}
+      else setStatus("发送失败："+((res.j&&res.j.error)||res.r.status),"err");
+    })
+    .catch(function(e){setStatus("无法连接 Blender："+e,"err")})
+    .finally(function(){$("send").disabled=false});
+};
+
+/* ---------- boot ---------- */
+fetch("/state").then(function(r){return r.json()}).then(function(s){
+  state=Object.assign(state,s||{});
+  $("customUrl").value=state.customUrl||"";
+  $("importImagery").checked=state.importImagery!==false;
+  initMap();
+  setMode("rect");
+  updateReadout();
+  setStatus("","");
+}).catch(function(e){
+  document.getElementById("map").innerHTML="<p style='padding:20px;color:#d94848'>加载状态失败："+e+"</p>";
+});
+})();
+</script>
+</body>
+</html>

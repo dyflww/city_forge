@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.blend1
+.DS_Store
+Thumbs.db
+desktop.ini
+engines/Y
+engines/icity/*_url
+
+# Binary assets are distributed through GitHub Releases.
+engines/icity/assets/
+engines/citygen/City_Generator2.0.blend
